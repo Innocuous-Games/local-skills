@@ -1,3 +1,34 @@
+---
+title: Outline MCP Server
+description: Documentation for the Outline MCP server (documentation management)
+category: integration
+mcp_server: outline
+tools:
+  - list_collections
+  - list_documents
+  - list_collection_documents
+  - list_templates
+  - list_comments
+  - create_document
+  - update_document
+  - get_document_changes
+  - delete_document
+  - restore_document
+  - delete_collection
+  - move_document
+  - create_collection
+  - update_collection
+  - create_comment
+  - update_comment
+  - delete_comment
+  - fetch
+  - list_users
+tags:
+  - outline
+  - documentation
+  - read-only
+---
+
 # Outline MCP Server Skill
 
 ## Overview

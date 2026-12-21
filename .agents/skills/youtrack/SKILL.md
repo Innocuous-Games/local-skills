@@ -1,3 +1,41 @@
+---
+title: YouTrack MCP Server
+description: Project management with YouTrack MCP server
+category: integration
+mcp_server: youtrack
+tools:
+  - create_issue
+  - create_draft_issue
+  - update_issue
+  - update_draft_issue
+  - publish_draft_issue
+  - get_issue
+  - get_issue_fields_schema
+  - search_issues
+  - link_issues
+  - manage_issue_tags
+  - find_tags
+  - get_issue_comments
+  - get_issue_work_items
+  - update_work_item
+  - log_work
+  - create_article
+  - update_article
+  - get_article
+  - search_articles
+  - find_projects
+  - get_project
+  - get_current_user
+  - find_user
+  - find_user_groups
+  - get_user_group_members
+  - add_attachment
+tags:
+  - youtrack
+  - project-management
+  - issue-tracking
+---
+
 # YouTrack MCP Server Skill
 
 ## Overview
