@@ -1,5 +1,5 @@
 ---
-title: MCP-Gateway Base
+name: mcp-gateway-base
 description: Base skill for using the mcp-gateway tool with error reporting protocol
 category: integration
 mcp_server: mcp-gateway

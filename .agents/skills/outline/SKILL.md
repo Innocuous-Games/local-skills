@@ -1,5 +1,5 @@
 ---
-title: Outline MCP Server
+name: outline
 description: Documentation for the Outline MCP server (documentation management)
 category: integration
 mcp_server: outline

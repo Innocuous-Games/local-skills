@@ -1,5 +1,5 @@
 ---
-title: YouTrack MCP Server
+name: youtrack
 description: Project management with YouTrack MCP server
 category: integration
 mcp_server: youtrack
