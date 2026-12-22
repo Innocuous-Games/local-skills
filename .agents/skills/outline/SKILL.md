@@ -1,6 +1,6 @@
 ---
 name: outline
-description: Documentation for the Outline MCP server (documentation management)
+description: Documentation management through mcp-gateway; load mcp-gateway-base before calling tools
 category: integration
 mcp_server: outline
 tools:
@@ -32,7 +32,30 @@ tags:
 # Outline MCP Server Skill
 
 ## Overview
-The Outline MCP server provides read-only access to user-written documentation and write access to an agentic collection. This skill guides agents on how to effectively use Outline's tools for document management.
+The Outline MCP server provides documentation discovery, reading, and editing tools. This skill guides agents on how to use them. Technical access is not authorization: only work in document trees the user has explicitly authorized, and only make requested changes.
+
+## Required Baseline and First Call
+
+**Before calling tools, load `mcp-gateway-base` with the `skill` tool if it is not already loaded.** That skill is the source of truth for gateway discovery, execution, and error handling. Loading this skill alone does not automatically load the baseline or configure an MCP server.
+
+In OpenCode, run discovery and invocation **inside the outer `execute` tool**, not as direct tool calls or shell commands. Outline tools configured through the gateway need no `mcp-add` or `code-mode-run`.
+
+First send this JavaScript to `execute`:
+
+```javascript
+return search({ namespace: "mcp-gateway", query: "list_documents" });
+```
+
+Inspect the returned path and signature, then send this read-only example to `execute` if they match:
+
+```javascript
+return await tools["mcp-gateway"].list_documents({
+  query: "zz-skill-invocation-smoke-test-no-match",
+  limit: 1
+});
+```
+
+Replace the query with the user's search terms for real work, adding `collectionId` when the task is scoped to a collection. An empty page is a successful call, not an execution failure. The tool descriptions below are reference summaries; live signatures take precedence.
 
 ## Available Tools
 
@@ -92,7 +115,7 @@ Updates an existing document by its ID.
   - Using `"replace"` overwrites the entire document and loses all formatting
 - **Parameters**:
   - `id`: Document ID to update
-  - `collectionId`: Required for context
+  - `collectionId`: Optional; required when publishing a draft that has no collection
   - `editMode`: `"replace"`, `"append"`, `"prepend"`, or `"patch"` (prefer `"patch"`)
   - `findText`: Text to find when using `"patch"` mode
   - `text`: New content section
@@ -175,43 +198,64 @@ Lists users in the workspace.
 
 ## Common Patterns
 
+Run every block below inside outer `execute`, only after discovering each tool it calls with `search({ namespace: "mcp-gateway", query: "<tool name>" })`. Example IDs and text are placeholders: use actual returned IDs and current document content. Read and inspect results between stages; do not run writes merely to test connectivity.
+
 ### Reading a Document
+
+Search first, scoped to the authorized collection when applicable:
+
 ```javascript
-// Find document
-const docs = await tools["outline"].list_documents({ query: "my topic" });
+return await tools["mcp-gateway"].list_documents({ query: "my topic" });
+```
 
-// Get full document
-const doc = await tools["outline"].fetch({ id: "doc-123", resource: "document" });
+Select a document from the returned results, then fetch its full content:
 
-// Get comments
-const comments = await tools["outline"].list_comments({ documentId: "doc-123" });
+```javascript
+return await tools["mcp-gateway"].fetch({ id: "doc-123", resource: "document" });
+```
+
+If comments are needed:
+
+```javascript
+return await tools["mcp-gateway"].list_comments({ documentId: "doc-123" });
 ```
 
 ### Creating a Document from Template
-```javascript
-// Get templates
-const templates = await tools["outline"].list_templates();
 
-// Create from template (unchanged)
-const doc = await tools["outline"].create_document({
+Discover templates and inspect their returned bodies:
+
+```javascript
+return await tools["mcp-gateway"].list_templates({});
+```
+
+Then create the requested document using the selected template ID and authorized destination:
+
+```javascript
+return await tools["mcp-gateway"].create_document({
   templateId: "template-456",
   collectionId: "personal",
   title: "New Document"
 });
 ```
 
+To adapt a template, edit the body returned by `list_templates` and pass it as `text`; no separate template fetch is needed. Document markdown must not begin with an H1: set the title via `title` and start content with body text or a lower-level heading. For HTML with images or videos, pass the original markup using `format: "html"` so media can be imported; do not convert it to markdown or upload the HTML file as an attachment.
+
 ### Editing a Document Safely
+
+Fetch the current document and review changes before preparing the edit:
+
 ```javascript
-// First, check for changes others may have made
-const changes = await tools["outline"].get_document_changes({
+return await tools["mcp-gateway"].get_document_changes({
   id: "doc-123",
   from: "my_last_edit"
 });
+```
 
-// Then edit using patch mode
-await tools["outline"].update_document({
+Inspect the changes, then copy `findText` verbatim from the current markdown. Use enough context to identify the intended occurrence; patch mode replaces the first match. Only then apply the requested edit:
+
+```javascript
+return await tools["mcp-gateway"].update_document({
   id: "doc-123",
-  collectionId: "personal",
   editMode: "patch",
   findText: "old text",
   text: "new text",
@@ -227,3 +271,9 @@ await tools["outline"].update_document({
 4. **Archived documents** are excluded from `list_documents` by default
 5. **Personal collection** (`"personal"`) is private and auto-created
 6. **Attachment URLs expire** - download immediately if needed
+7. **Authorization is scoped** - do not read or change unrelated document trees just because tools expose them
+8. **Personal collections** cannot be shared as a collection, renamed, or archived
+
+## Error Handling
+
+Follow `mcp-gateway-base` for catalog/runtime mistakes, access failures, and uncertain write outcomes. If a patch fails to match, fetch the current document and compare its exact markdown before proposing a corrected edit; do not fall back to replacing the whole document. If a write times out, verify the document state before retrying.

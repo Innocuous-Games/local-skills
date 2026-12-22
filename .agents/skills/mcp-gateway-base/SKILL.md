@@ -1,6 +1,6 @@
 ---
 name: mcp-gateway-base
-description: Base skill for using the mcp-gateway tool with error reporting protocol
+description: Required baseline for YouTrack and Outline gateway tool discovery, execution, and error handling
 category: integration
 mcp_server: mcp-gateway
 tools:
@@ -23,90 +23,65 @@ tags:
 # MCP-Gateway Base Skill
 
 ## Purpose
-This skill provides guidance for interacting with the mcp-gateway tool, which serves as a gateway to various MCP (Model Context Protocol) integrations.
+This skill is the shared baseline for integrations accessed through `mcp-gateway`, including YouTrack and Outline. Integration skills describe domain workflows; this skill describes how to discover and execute tools. Follow the current harness instructions and live tool signatures if they differ from examples here.
 
-## How to Use MCP-Gateway
+## Required Execution Workflow
 
-### Discovery
-- Use `search({ namespace: 'mcp-gateway' })` to discover available tools in the mcp-gateway namespace
-- Each tool call requires calling through the tools object: `tools["mcp-gateway"].<tool_name>(...)`
+In OpenCode's default Code Mode, **both `search(...)` and `tools["mcp-gateway"]` calls run inside the outer `execute` tool**. They are not standalone tools to call directly, shell commands, or JavaScript to run locally.
 
-### Tool Categories
-The mcp-gateway typically provides access to:
-- **Issue Management**: `create_issue`, `add_issue_comment`, `change_issue_assignee`, `create_draft_issue`
-- **Document Management**: `create_document`, `create_article`, `create_collection`, `add_attachment`
-- **Inline Comments**: `create_comment`
-- **Code Execution**: `code-mode-run` for running scripts against MCP servers
+1. Load the relevant integration skill and this baseline if not already loaded.
+2. Send JavaScript to `execute` that searches for the specific tool:
 
-### Best Practices
+   ```javascript
+   return search({ namespace: "mcp-gateway", query: "list_documents" });
+   ```
 
-1. **Single Call Principle**: When multiple tool calls are needed, prefer using `code-mode-run` with multiple tools in a single execution to avoid state issues.
+3. Inspect the returned `path`, `signature`, and description. Search results can include related tools; select the intended one. Narrow the query or use the returned pagination information if necessary. Do not guess paths, parameters, limits, or response shapes.
+4. In another `execute` call, invoke the exact discovered path. For example, after discovering this signature:
 
-2. **Error Handling**: If an mcp-gateway tool call fails:
-   - **DO NOT** retry the same call multiple times
-   - **DO** report the error immediately to the user
-   - Ask the user to investigate the error or provide additional context
+   ```javascript
+   return await tools["mcp-gateway"].list_documents({
+     query: "zz-skill-invocation-smoke-test-no-match",
+     limit: 1
+   });
+   ```
 
-3. **Common Issues**:
-   - Missing required parameters
-   - Invalid target IDs or issue IDs
-   - Permission issues (permittedGroups, permittedUsers)
-   - Network/authorization errors
+YouTrack and Outline tools in this setup are exposed under `tools["mcp-gateway"]`, **not** `tools["youtrack"]` or `tools["outline"]`. Rediscover a tool when its signature is unknown or a call reveals a mismatch; do not repeatedly search for a path that has already been confirmed.
 
-### Example Usage Pattern
+### No Setup Call for Configured Tools
 
-```javascript
-// 1. First, discover what tools are available
-const availableTools = await search({ namespace: 'mcp-gateway' });
+Loading a skill adds instructions; it does not register or connect MCP servers. If the needed tools are already discoverable through the gateway, call them without `mcp-add`, `opencode mcp add`, a conversation handle, or `code-mode-run`.
 
-// 2. Call tools with required parameters
-const result = await tools["mcp-gateway"].create_document({
-  title: "My Document",
-  text: "Document content here",
-  collectionId: "personal"
-});
+- Gateway `mcp-add` is for adding a server to a gateway conversation, not unlocking configured tools. Only consider it when a task explicitly requires a new server, and discover its actual signature first.
+- The OpenCode CLI command `opencode mcp add` configures an MCP server in OpenCode. It is a separate setup operation, not a prerequisite for every tool call.
+- If tools are missing, report what discovery returned. Do not add servers, guess URLs, or change configuration to compensate without authorization.
 
-// 3. If it fails, report to user immediately - do not retry
-```
+## Multiple Calls and the Two Code Modes
 
-### Code-Mode-Run Pattern
-For complex operations requiring multiple steps:
+The outer OpenCode `execute` tool and the gateway's optional `code-mode-run` tool are different runtimes.
+
+- Ordinary calls to discovered gateway tools can run directly inside `execute`; there is no need to nest them in `code-mode-run`.
+- Run independent calls in parallel (for example, with `Promise.allSettled`); await dependent calls in order.
+- Every outer `execute` call starts fresh: return results and explicitly pass needed IDs into later calls. Await all work whose completion matters.
+- For gateway-side multi-step work or filtering large results, consider `code-mode-run` after discovering its signature. Use its returned function declarations for the inner script; do not assume that the outer `tools` object or `search` exists inside it.
+
+To discover inner functions, call `code-mode-run` with known server names and **omit `script`**, rather than passing an empty script. For example, after discovering `code-mode-run` and confirming the server name is `youtrack`, send this to outer `execute`:
 
 ```javascript
-const result = await tools["mcp-gateway"]["code-mode-run"]({
-  servers: ["jira"], // Names of MCP servers to use
-  tools: ["create_issue", "add_issue_comment"], // Specific tools needed
-  script: `
-    // Your JavaScript code here
-    // Can call any tools from the listed servers
-  `
+return await tools["mcp-gateway"]["code-mode-run"]({
+  servers: ["youtrack"],
+  tools: ["search_issues"]
 });
 ```
 
-## Error Reporting Protocol
+Then use the returned declarations and schemas to build a script in a subsequent call. Do not guess server names. If a gateway call returns a `conversation` handle, pass it to later gateway calls that need the same state; never invent one.
 
-**CRITICAL**: If you encounter any of the following errors with mcp-gateway:
-- "Unknown identifier" errors
-- Tool not found errors
-- Permission denied errors
-- Network connectivity errors
-- Any unexpected failures
+## Error Handling and Reporting
 
-**STOP** and report back to the user immediately. Do not:
-- Retry the same call 3+ times
-- Try to workaround the error
-- Assume it's a user error
+- **Unknown identifier or tool path:** Check that the call is inside outer `execute`, then compare it with the live catalog. Correct a confirmed path/runtime mistake; do not alternate between guessed namespaces or execution layers.
+- **Invalid arguments:** Inspect the discovered signature and validation error, correct the arguments, and retry only when it is clear the operation did not run.
+- **Domain errors:** Follow the integration skill's specific recovery steps (for example, fetch the issue fields schema). Do not treat every input mistake as a server configuration failure.
+- **Missing tool, authentication, permission, or network failure:** Stop the affected operation and report the tool, relevant sanitized error, and blocker. Do not bypass access controls or speculate that configuration is at fault.
+- **Timeout or uncertain write outcome:** Read back the affected object where possible before considering another write. Do not blindly repeat creates, comments, attachments, publications, or time entries.
 
-The user may need to:
-- Check MCP server configuration
-- Review network policies
-- Verify authentication/authorization
-- Update sandbox permissions
-
-## Available MCP Servers
-Common MCP servers available through mcp-gateway:
-- **Jira**: Issue tracking, project management
-- **GitHub**: Repository operations, PRs
-- **Custom**: Other MCP integrations as configured
-
-To discover available servers, use `code-mode-run` with an empty script to list exposed functions.
+Never retry an unchanged failing call in a loop. If catalog-backed correction does not resolve the issue, report what was attempted and the remaining blocker without exposing credentials.

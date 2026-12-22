@@ -1,6 +1,6 @@
 ---
 name: youtrack
-description: Project management with YouTrack MCP server
+description: Project management through mcp-gateway; load mcp-gateway-base before calling tools
 category: integration
 mcp_server: youtrack
 tools:
@@ -41,6 +41,29 @@ tags:
 ## Overview
 The YouTrack MCP server provides full access to project management capabilities including issue tracking, knowledge base articles, time tracking, and user management. This skill guides agents on how to effectively use YouTrack's tools for project management.
 
+## Required Baseline and First Call
+
+**Before calling tools, load `mcp-gateway-base` with the `skill` tool if it is not already loaded.** That skill is the source of truth for gateway discovery, execution, and error handling. Loading this skill alone does not automatically load the baseline or configure an MCP server.
+
+In OpenCode, run discovery and invocation **inside the outer `execute` tool**, not as direct tool calls or shell commands. YouTrack tools configured through the gateway need no `mcp-add` or `code-mode-run`.
+
+First send this JavaScript to `execute`:
+
+```javascript
+return search({ namespace: "mcp-gateway", query: "search_issues" });
+```
+
+Inspect the returned path and signature, then send this read-only example to `execute` if they match:
+
+```javascript
+return await tools["mcp-gateway"].search_issues({
+  query: "zz-skill-invocation-smoke-test-no-match",
+  limit: 1
+});
+```
+
+Replace the query with the user's search terms for real work. An empty page is a successful call, not an execution failure. The tool descriptions below are reference summaries; live signatures take precedence.
+
 ## Available Tools
 
 ### Issue Management
@@ -59,11 +82,11 @@ Creates an issue in the specified project.
   - Projects may require specific `customFields` at creation
   - Required fields and permitted values are in the **issue fields schema**
   - Visibility can be restricted to specified users/groups
-  - Pass returned `id` directly to `add_attachment`
+  - Pass returned `createdIssue.id` directly as `target` to `add_attachment`
 
 #### `create_draft_issue()`
 Creates an issue draft visible only to the current user.
-- **Parameters**: `project`, `summary` (required), `description` (optional)
+- **Parameters**: `project`, `summary` (required); use `update_draft_issue` to set the description afterward
 - **Returns**: Draft ID and URL
 - **Quirk**: Drafts are **only visible to current user**; can be updated and published later
 - **Workflow**: Drafts may initialize description from issue template via project workflows
@@ -118,8 +141,10 @@ Returns draft-07 JSON schema for custom fields in a project.
 #### `search_issues()`
 Searches for issues using YouTrack's query language.
 - **Parameters**: `query` (YouTrack query language), `customFieldsToReturn`, `limit`, `offset`
-- **Quirk**: Uses **YouTrack query language**, NOT simple text search
-- **Example**: `"project=PROJ AND type=Bug AND status=Open"`
+- **Quirk**: Uses **YouTrack query language**, which supports free text as well as attribute filters
+- **Example**: `"project: PROJ Type: Bug State: Open"` (use actual project fields and values)
+- **Hierarchy**: Use `"subtask of: PROJ-123"` to find children of an epic or other parent; inspect issue links rather than guessing relationship names
+- **Pagination**: Respect the discovered limit (currently at most 20); use `offset` and the returned pagination information for additional pages
 
 #### `link_issues()`
 Links two issues with a specified link type.
@@ -270,13 +295,20 @@ Returns saved searches marked as favorites.
 
 ## Common Patterns
 
-### Creating and Publishing an Issue
-```javascript
-// 1. Get issue fields schema
-const schema = await tools["youtrack"].get_issue_fields_schema({ projectKey: "PROJ" });
+Run every block below inside outer `execute`, only after discovering each tool it calls with `search({ namespace: "mcp-gateway", query: "<tool name>" })`. Example IDs and field values are placeholders: use actual IDs and values returned by the tools. Read and inspect results between stages; do not run writes merely to test connectivity.
 
-// 2. Create issue
-const issue = await tools["youtrack"].create_issue({
+### Creating a Regular Issue
+
+First retrieve and inspect the project's schema:
+
+```javascript
+return await tools["mcp-gateway"].get_issue_fields_schema({ projectKey: "PROJ" });
+```
+
+After choosing valid field values, create the user-requested issue:
+
+```javascript
+return await tools["mcp-gateway"].create_issue({
   project: "PROJ",
   summary: "Bug: Login fails",
   description: "Description here",
@@ -285,34 +317,49 @@ const issue = await tools["youtrack"].create_issue({
     Priority: "High"
   }
 });
-
-// 3. Add attachment
-await tools["youtrack"].add_attachment({
-  target: issue.id,
-  filename: "screenshot.png",
-  content: "base64data..."
-});
-
-// 4. Publish if it was a draft
-await tools["youtrack"].publish_draft_issue({ draftId: issue.id });
 ```
 
-### Time Tracking Workflow
-```javascript
-// 1. Get work items
-const workItems = await tools["youtrack"].get_issue_work_items({ issueId: "PROJ-123" });
+`create_issue` creates a regular issue; **do not call `publish_draft_issue` on it**. If attaching a user-provided file, pass the returned `createdIssue.id` as `target` to `add_attachment`. For large files, omit `content` to request an upload URL.
 
-// 2. If multiple match description, ask user which to update
-// 3. Update existing
-await tools["youtrack"].update_work_item({
+### Creating and Publishing a Draft
+
+Use `create_draft_issue({ project: "PROJ", summary: "Bug: Login fails" })` through the discovered gateway path inside `execute`. Inspect the result for the actual draft ID; do not assume it has the same response shape as `create_issue`.
+
+Then, in separate `execute` calls as needed:
+
+1. Read the draft with `get_issue` to preserve any project template.
+2. Retrieve the issue fields schema and update the draft with `update_draft_issue`, using the returned draft ID and validated fields.
+3. Only when the user requests publication, call the discovered tool:
+
+```javascript
+return await tools["mcp-gateway"].publish_draft_issue({ draftId: "3-22" });
+```
+
+Publication returns `createdIssue.id` for the resulting regular issue.
+
+### Time Tracking Workflow
+
+Read existing entries first:
+
+```javascript
+return await tools["mcp-gateway"].get_issue_work_items({ issueId: "PROJ-123" });
+```
+
+If multiple entries match, ask the user which one to update. Use the selected returned ID, not a guessed value:
+
+```javascript
+return await tools["mcp-gateway"].update_work_item({
   issueId: "PROJ-123",
   workItemId: "work-456",
   durationMinutes: 60,
   description: "Updated description"
 });
+```
 
-// 4. Or create new entry
-await tools["youtrack"].log_work({
+**Alternatively**, if the user requested a new entry rather than an update:
+
+```javascript
+return await tools["mcp-gateway"].log_work({
   issueId: "PROJ-123",
   durationMinutes: 30,
   description: "New work entry"
@@ -320,12 +367,11 @@ await tools["youtrack"].log_work({
 ```
 
 ### Updating Issue Fields
-```javascript
-// Get schema first to know valid fields
-const schema = await tools["youtrack"].get_issue_fields_schema({ projectKey: "PROJ" });
 
-// Update issue
-await tools["youtrack"].update_issue({
+First retrieve and inspect the schema with `get_issue_fields_schema`, and read the issue if its existing values affect update requirements. Then, using validated values:
+
+```javascript
+return await tools["mcp-gateway"].update_issue({
   issueId: "PROJ-123",
   customFields: {
     State: "Done",
@@ -345,9 +391,11 @@ await tools["youtrack"].update_issue({
 7. **Cannot update visibility** with `update_issue` - use `create_issue` with visibility restrictions
 8. **Multiple work items** - if `get_issue_work_items` returns ambiguous results, ask user which to update
 9. **Append vs replace** - for articles, `append: true` preserves content; otherwise full replace
-10. **Search uses YouTrack query language** - not simple text search
+10. **Search uses YouTrack query language** - use supported free text and `Field: Value` filters, not SQL-style `field=value`
 
 ## Error Handling
+
+Follow `mcp-gateway-base` for execution failures and uncertain write outcomes. The domain-specific recoveries below do not justify blindly repeating a write.
 
 ### Common Errors
 
