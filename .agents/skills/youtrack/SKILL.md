@@ -99,7 +99,7 @@ Partially updates a reported issue (NOT drafts).
   - `description`: Update description
   - `customFields`: Key-value JSON object (State, Type, Priority, etc.)
   - `vote: true/false`: Vote on behalf of current user
-  - `subscription: true/false`: Star/unstar the issue
+  - `subscription: true/false`: Add/remove the authenticated account as a watcher (star/unstar the issue). Watching can send email notifications for issue updates. **Never add the account as a watcher unless the user explicitly requests it.** Omit `subscription` from unrelated updates.
 - **Quirks**:
   - **Cannot update issue visibility**
   - Available fields and values from **issue fields schema**
